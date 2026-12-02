@@ -45,7 +45,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache flex \
-            libssl-dev libelf-dev libncurses-dev lz4 xz-utils zstd \
+            libssl-dev libelf-dev libncurses-dev llvm lld gcc clang cpio lz4 xz-utils zstd \
             git curl wget python3 device-tree-compiler \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
