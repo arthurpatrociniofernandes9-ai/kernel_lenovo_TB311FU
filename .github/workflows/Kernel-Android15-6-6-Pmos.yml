@@ -151,29 +151,13 @@ jobs:
 
           ls -lh out/arch/arm64/boot/
 
-      - name: Build Modules + DTBs
-        run: |
-          cd common-kernel
-          export ARCH=arm64
-          make O=out -j$(nproc) modules dtbs
-          make O=out INSTALL_MOD_PATH=../modules modules_install
-          find out/arch/arm64/boot/dts -name "*.dtb" | head -20
-
-      - name: Pack AnyKernel3 / boot.img
-        run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 AnyKernel3
-          cp common-kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/ 2>/dev/null || cp common-kernel/out/arch/arm64/boot/Image.gz AnyKernel3/
-          cp -r modules/lib/modules/* AnyKernel3/ramdisk/ 2>/dev/null || true
-          # Para postmarketOS: empacota também como boot.img pmos
-          # mkbootimg --kernel common-kernel/out/arch/arm64/boot/Image.gz --ramdisk pmos-initramfs.cpio.gz --output boot-pmos.img
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kernel-android15-6.6-${{ inputs.device }}-${{ github.sha }}
           path: |
             common-kernel/out/arch/arm64/boot/Image*
-            common-kernel/out/arch/arm64/boot/dts/**/*.dtb
+            common-kernelout/arch/arm64/boot/
             modules/
             AnyKernel3/
           retention-days: 7
