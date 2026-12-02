@@ -123,10 +123,10 @@ jobs:
           # cp ../pmaports/device/testing/device-*/ *.patch . || true
 
           # 3. Permite boot sem Android - initramfs + cmdline pmos
-          echo "CONFIG_CMDLINE=\"console=ttyMSM0,115200n8 androidboot.hardware=qcom androidboot.console=ttyMSM0 pmos.skip_initramfs=0\" " >> arch/arm64/configs/${{ inputs.defconfig }} || true
+          echo "CONFIG_CMDLINE=\"console=ttyMSM0,115200n8 androidboot.hardware=qcom androidboot.console=ttyMSM0 pmos.skip_initramfs=0\" " >> arch/arm64/configs/${{ gki_defconfig }} || true
 
           # 4. DTB / DTBO compatível
-          echo "CONFIG_BUILD_ARM64_DT_OVERLAY=y" >> arch/arm64/configs/${{ inputs.defconfig }}
+          echo "CONFIG_BUILD_ARM64_DT_OVERLAY=y" >> arch/arm64/configs/${{ gki_defconfig }}
 
       - name: Build Kernel
         run: |
@@ -142,7 +142,7 @@ jobs:
           export KBUILD_BUILD_USER="pmos"
           export KBUILD_BUILD_HOST="github"
 
-          make O=out ${{ inputs.defconfig }}
+          make O=out ${{ gki_defconfig }}
           make O=out -j$(nproc) \
             CC="ccache clang" \
             LLVM=1 LLVM_IAS=1 \
