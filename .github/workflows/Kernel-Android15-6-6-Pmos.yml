@@ -76,7 +76,7 @@ jobs:
         run: |
           cd common-kernel
           # 1. Ativa configs necessárias para postmarketOS / mainline
-          cat >> arch/arm64/configs/${{ inputs.defconfig }} <<'EOF'
+          cat >> arch/arm64/configs/${{ gki_defconfig }} <<'EOF'
           # --- postmarketOS Support ---
           CONFIG_IKCONFIG=y
           CONFIG_IKCONFIG_PROC=y
