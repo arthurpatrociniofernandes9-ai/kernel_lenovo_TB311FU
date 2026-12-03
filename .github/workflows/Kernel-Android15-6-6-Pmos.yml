@@ -1,185 +1,164 @@
-name: Build Kernel Android 15 - 6.6 LTS + postmarketOS
+name: Build Kernel 6.6 + Android 15 + Waydroid
 
 on:
-  workflow_dispatch:
-    inputs:
-      kernel_branch:
-        description: 'Branch do kernel'
-        required: false
-        default: 'android15-6.6'
-      device:
-        description: 'Device / codename (ex: gts8, sunfish)'
-        required: false
-        default: 'generic'
-      defconfig:
-        description: 'Defconfig'
-        required: false
-        default: 'inputs.defconfig'
-      enable_pmos:
-        description: 'Aplicar suporte postmarketOS'
-        type: boolean
-        default: true
   push:
     branches: [ main ]
-  pull_request:
+  workflow_dispatch:  # Permite rodar manualmente no GitHub
 
 env:
-  KERNEL_VERSION: "6.6"
-  ANDROID_VERSION: "15"
-  ARCH: arm64
-  CLANG_VERSION: "r522817"
-  # Toolchain do AOSP
-  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
+  KERNEL_VERSION: 6.6.y
+  KERNEL_REPO: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+  AOSP_CONFIGS_REPO: https://android.googlesource.com/kernel/configs
+  ARCH: arm64          # Altere para x86_64 se for PC
+  # ARCH: x86_64      # Descomente para PC/x86_64
 
 jobs:
   build:
-    name: Build Kernel 6.6 LTS
+    name: Build Kernel
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+    - name: 📥 Instalar dependências
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          bc bison build-essential ccache curl flex \
+          gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+          git libelf-dev libssl-dev lz4 zip unzip \
+          python3 python3-pip
+        sudo update-alternatives --install /usr/bin/python python /usr/bin/python3 1
 
-      - name: Setup deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache flex \
-            libssl-dev libelf-dev libncurses-dev llvm lld gcc clang cpio lz4 xz-utils zstd \
-            git curl wget python3 device-tree-compiler \
-            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+    - name: 🧹 Configurar ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.ccache
+        key: kernel-ccache-${{ env.ARCH }}-${{ github.sha }}
+        restore-keys: |
+          kernel-ccache-${{ env.ARCH }}-
 
-      - name: Ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: kernel-6.6-${{ inputs.device }}
+    - name: 📥 Clonar fonte do Kernel 6.6
+      run: |
+        git clone --depth=1 -b linux-${{ env.KERNEL_VERSION }} \
+          ${{ env.KERNEL_REPO }} linux-kernel
+        cd linux-kernel
+        git log --oneline -1
 
-      - name: Clone Kernel 6.6 LTS - Android 15
-        run: |
-          # Kernel Common Android 15 - 6.6 LTS
-          git clone --depth=1 --branch android15-6.6 https://android.googlesource.com/kernel/common common-kernel
-          # Alternativa GKI:
-          # git clone --depth=1 --branch android15-6.6 https://android.googlesource.com/kernel/common
-          cd common-kernel
-          git log --oneline -5
-          echo "KERNEL_DIR=$PWD" >> $GITHUB_ENV
+    - name: 📥 Clonar configs AOSP 15
+      run: |
+        git clone --depth=1 ${{ env.AOSP_CONFIGS_REPO }} aosp-configs
 
-      - name: Clone Toolchain Clang
-        run: |
-          mkdir -p toolchain
-          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 toolchain/clang || \
-          wget -q https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/05012024/neutron-clang-05012024.tar.zst -O clang.tar.zst
-          ls toolchain/clang/bin/clang || true
+    - name: 📄 Baixar configs Waydroid/postmarketOS
+      run: |
+        cd linux-kernel
+        cat > waydroid-postmarketos.fragment << 'EOF'
+# ==========================================
+# Waydroid
+# ==========================================
+CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+CONFIG_ASHMEM=y
+CONFIG_OVERLAY_FS=y
+CONFIG_BLK_DEV_LOOP=m
+CONFIG_PSI=y
+CONFIG_NF_CT_NETLINK=y
+CONFIG_IPV6=y
+CONFIG_RT_GROUP_SCHED=n
 
-      - name: PostmarketOS Support
-        if: ${{ inputs.enable_pmos == true || github.event_name != 'workflow_dispatch' }}
-        run: |
-          cd common-kernel
-          # 1. Ativa configs necessárias para postmarketOS / mainline
-          cat >> common-kernel/out/.config <<'EOF'
-          # --- postmarketOS Support ---
-          CONFIG_IKCONFIG=y
-          CONFIG_IKCONFIG_PROC=y
-          CONFIG_IKHEADERS=y
-          CONFIG_MODULES=y
-          CONFIG_MODULE_UNLOAD=y
-          CONFIG_MODULE_COMPRESS_ZSTD=y
-          CONFIG_DEVTMPFS=y
-          CONFIG_DEVTMPFS_MOUNT=y
-          CONFIG_TMPFS=y
-          CONFIG_TMPFS_POSIX_ACL=y
-          CONFIG_CGROUPS=y
-          CONFIG_CGROUP_DEVICE=y
-          CONFIG_CGROUP_FREEZER=y
-          CONFIG_CGROUP_PIDS=y
-          CONFIG_CGROUP_CPUACCT=y
-          CONFIG_NAMESPACES=y
-          CONFIG_UTS_NS=y
-          CONFIG_IPC_NS=y
-          CONFIG_PID_NS=y
-          CONFIG_NET_NS=y
-          CONFIG_USER_NS=y
-          CONFIG_SECCOMP=y
-          CONFIG_SECCOMP_FILTER=y
-          CONFIG_ANDROID_BINDER_IPC=y
-          CONFIG_ANDROID_BINDERFS=y
-          CONFIG_ASHMEM=y
-          CONFIG_SWAP=y
-          CONFIG_ZSWAP=y
-          CONFIG_ZRAM=y
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
-          CONFIG_CRYPTO_LZ4=y
-          CONFIG_USB_CONFIGFS_F_MIDI=y
-          CONFIG_USB_CONFIGFS_F_HID=y
-          CONFIG_HID_MULTITOUCH=y
-          CONFIG_DRM_PANEL=y
-          CONFIG_DRM_MSM=y
-          CONFIG_FB=y
-          CONFIG_FB_EFI=y
-          EOF
+# ==========================================
+# postmarketOS
+# ==========================================
+CONFIG_ANDROID_PARANOID_NETWORK=n
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_FREEZER=y
+EOF
 
-          # 2. Patches postmarketOS (exemplo: pmaports - ajuste para seu device)
-          # git clone --depth=1 https://gitlab.com/postmarketOS/pmaports.git ../pmaports
-          # cp ../pmaports/device/testing/device-*/ *.patch . || true
+    - name: 🔧 Gerar .config
+      run: |
+        cd linux-kernel
 
-          # 3. Permite boot sem Android - initramfs + cmdline pmos
-          echo "CONFIG_CMDLINE=\"console=ttyMSM0,115200n8 androidboot.hardware=qcom androidboot.console=ttyMSM0 pmos.skip_initramfs=0\" " >> arch/arm64/configs/${{ inputs.defconfig }} || true
-
-          # 4. DTB / DTBO compatível
-          echo "CONFIG_BUILD_ARM64_DT_OVERLAY=y" >> arch/arm64/configs/${{ inputs.defconfig }}
-
-      - name: Build Kernel
-        run: |
-          cd common-kernel
-          export ARCH=arm64
-          export SUBARCH=arm64
-          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
-          export CC="ccache clang"
-          export LLVM=1
-          export LLVM_IAS=1
+        # Definir ambiente
+        export ARCH=${{ env.ARCH }}
+        if [ "$ARCH" = "arm64" ]; then
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-          export KBUILD_BUILD_USER="pmos"
-          export KBUILD_BUILD_HOST="github"
+        fi
 
-          make O=out ${{ inputs.defconfig }}
-          make O=out -j$(nproc) \
-            CC="ccache clang" \
-            LLVM=1 LLVM_IAS=1 \
-            Image.gz-dtb Image.lz4 2>&1 | tee build.log || \
-          make O=out -j$(nproc) Image.gz
+        # Começar com defconfig
+        make defconfig
 
-          ls -lh out/arch/arm64/boot/
+        # Mesclar configs AOSP + Waydroid/postmarketOS
+        if [ "$ARCH" = "arm64" ]; then
+          scripts/kconfig/merge_config.sh .config \
+            ../aosp-configs/android-base.cfg \
+            ../aosp-configs/android-base-arm64.cfg \
+            ../aosp-configs/android-recommended.cfg \
+            waydroid-postmarketos.fragment
+        else
+          scripts/kconfig/merge_config.sh .config \
+            ../aosp-configs/android-base.cfg \
+            ../aosp-configs/android-recommended.cfg \
+            waydroid-postmarketos.fragment
+        fi
 
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-android15-6.6-${{ inputs.device }}-${{ github.sha }}
-          path: |
-            common-kernel/out/arch/arm64/boot/Image*
-            common-kernelout/arch/arm64/boot/
-            modules/
-            AnyKernel3/
-          retention-days: 7
-          compression-level: 6
+        # Salvar .config para verificação
+        cp .config merged-config.txt
+        echo "✅ Configuração gerada!"
+        grep -E "BINDER|ASHMEM|OVERLAY|RT_GROUP_SCHED|IPV6" .config || true
 
-  release:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v6.6-android15-${{ github.run_number }}
-          name: Kernel 6.6 LTS Android 15 + postmarketOS
-          body: |
-            - Kernel: 6.6 LTS
-            - Android: 15
-            - Suporte: postmarketOS / GKI
-            - Device: ${{ inputs.device }}
-          files: release/**/*
+    - name: 🔨 Compilar Kernel
+      run: |
+        cd linux-kernel
+
+        export ARCH=${{ env.ARCH }}
+        if [ "$ARCH" = "arm64" ]; then
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          IMAGE_TARGET="Image.gz dtbs modules"
+        else
+          IMAGE_TARGET="bzImage modules"
+        fi
+
+        # Iniciar compilação
+        echo "🚀 Iniciando compilação..."
+        make -j$(nproc) $IMAGE_TARGET
+
+        echo "✅ Compilação concluída!"
+
+    - name: 📦 Empacotar artefatos
+      run: |
+        cd linux-kernel
+        export ARCH=${{ env.ARCH }}
+
+        # Criar pasta de saída
+        mkdir -p ../output
+
+        # Copiar kernel image
+        if [ "$ARCH" = "arm64" ]; then
+          cp arch/arm64/boot/Image.gz ../output/
+          cp -r arch/arm64/boot/dts ../output/dtbs 2>/dev/null || true
+        else
+          cp arch/x86/boot/bzImage ../output/
+        fi
+
+        # Copiar módulos e config
+        make -j$(nproc) modules_install INSTALL_MOD_PATH=../output/modules 2>/dev/null || \
+          make modules && make modules_install INSTALL_MOD_PATH=../output/modules
+
+        cp merged-config.txt ../output/
+        cp waydroid-postmarketos.fragment ../output/
+
+        # Compactar
+        cd ../output
+        zip -r ../kernel-build-artifacts.zip .
+        echo "✅ Artefatos prontos!"
+
+    - name: 📤 Upload dos resultados
+      uses: actions/upload-artifact@v4
+      with:
+        name: Kernel-Build-Android15-Waydroid
+        path: |
+          output/
+          kernel-build-artifacts.zip
+        retention-days: 30
+        
