@@ -1,0 +1,198 @@
+name: Android15-GKI-6.6-LTS-AVF
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Instalar dependências
+        run: |
+          sudo apt update
+
+          sudo apt install -y \
+            git repo curl wget bc \
+            bison flex rsync cpio \
+            build-essential \
+            libssl-dev \
+            libelf-dev \
+            dwarves \
+            python3 \
+            unzip \
+            zip \
+            xz-utils
+
+      - name: Sincronizar manifest Android 15 6.6 LTS
+        run: |
+          mkdir kernel
+          cd kernel
+
+          repo init \
+            -u https://android.googlesource.com/kernel/manifest \
+            -b common-android15-6.6-lts
+
+          repo sync -c -j$(nproc)
+
+      - name: Detectar LLVM do manifest
+        run: |
+          CLANG_DIR=$(find kernel/prebuilts/clang/host/linux-x86 \
+            -maxdepth 1 \
+            -type d | sort | tail -n1)
+
+          echo "CLANG_DIR=$CLANG_DIR" >> $GITHUB_ENV
+          echo "$CLANG_DIR/bin" >> $GITHUB_PATH
+
+          clang --version || true
+
+      - name: Criar fragment GKI AVF pKVM
+        run: |
+          cd kernel/common
+
+          cat > avf_pkvm.fragment << 'EOF'
+          CONFIG_VIRTUALIZATION=y
+
+          CONFIG_KVM=y
+          CONFIG_KVM_ARM_HOST=y
+          CONFIG_KVM_ARM_PMU=y
+          CONFIG_KVM_ARM_VGIC_V3=y
+
+          CONFIG_PROTECTED_KVM=y
+
+          CONFIG_VSOCKETS=y
+          CONFIG_VHOST=y
+          CONFIG_VHOST_VSOCK=y
+
+          CONFIG_VIRTIO=y
+          CONFIG_VIRTIO_BLK=y
+          CONFIG_VIRTIO_NET=y
+          CONFIG_VIRTIO_MMIO=y
+          CONFIG_VIRTIO_VSOCKETS=y
+          EOF
+
+      - name: Gerar configuração GKI
+        run: |
+          cd kernel/common
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          make LLVM=1 LLVM_IAS=1 gki_defconfig
+
+          scripts/kconfig/merge_config.sh \
+            .config \
+            avf_pkvm.fragment
+
+          make LLVM=1 LLVM_IAS=1 olddefconfig
+
+      - name: Validar opções obrigatórias GKI
+        run: |
+          cd kernel/common
+
+          grep '^CONFIG_MODULES=y' .config
+          grep '^CONFIG_KALLSYMS=y' .config
+          grep '^CONFIG_ANDROID_BINDER_IPC=y' .config
+
+      - name: Compilar Kernel
+        run: |
+          cd kernel/common
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          make -j$(nproc) \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CC=clang
+
+      - name: Validar artefatos
+        run: |
+          cd kernel/common
+
+          test -f arch/arm64/boot/Image
+          test -f vmlinux
+
+      - name: Verificação ABI GKI
+        run: |
+          cd kernel/common
+
+          ABI_FILE=$(find android -name "abi_gki_aarch64*" | head -n1)
+
+          if [ -z "$ABI_FILE" ]; then
+            echo "ABI GKI não encontrada"
+            exit 1
+          fi
+
+          echo "ABI encontrada: $ABI_FILE"
+
+      - name: Gerar relatório KMI
+        run: |
+          cd kernel/common
+
+          nm -n vmlinux > vmlinux.sym
+
+          grep " T " vmlinux.sym | \
+            awk '{print $3}' | \
+            sort > exported_symbols.txt
+
+          wc -l exported_symbols.txt
+
+      - name: Verificar Module.symvers
+        run: |
+          cd kernel/common
+
+          test -f Module.symvers
+
+          grep -v '^#' Module.symvers | head || true
+
+      - name: Verificar símbolos KVM
+        run: |
+          cd kernel/common
+
+          grep -i kvm Module.symvers | head -20 || true
+
+      - name: Relatório ABI KMI
+        run: |
+          mkdir -p report
+
+          cp kernel/common/.config report/
+          cp kernel/common/System.map report/ || true
+          cp kernel/common/Module.symvers report/ || true
+          cp kernel/common/exported_symbols.txt report/ || true
+
+          tar -czf abi-kmi-report.tar.gz report
+
+      - name: Empacotar kernel
+        run: |
+          mkdir release
+
+          cp kernel/common/arch/arm64/boot/Image release/
+
+          if [ -f kernel/common/arch/arm64/boot/Image.lz4 ]; then
+            cp kernel/common/arch/arm64/boot/Image.lz4 release/
+          fi
+
+          cp kernel/common/System.map release/ || true
+          cp kernel/common/Module.symvers release/ || true
+          cp kernel/common/.config release/config_gki
+
+          find kernel/common -name "*.ko" -exec cp {} release/ \; || true
+
+          cd release
+          zip -r Android15-GKI-6.6-LTS-AVF.zip .
+
+      - name: Upload Kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android15-GKI-6.6-LTS
+          path: release/*
+
+      - name: Upload ABI KMI Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ABI-KMI-REPORT
+          path: abi-kmi-report.tar.gz
