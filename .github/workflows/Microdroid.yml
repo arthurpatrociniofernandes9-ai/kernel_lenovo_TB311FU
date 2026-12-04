@@ -1,0 +1,84 @@
+name: Build GKI Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y \
+            bc bison flex build-essential \
+            curl git zip unzip \
+            libssl-dev libelf-dev pahole
+
+      - name: Clone Android Clang Prebuilts
+        run: |
+          git clone --depth=1 \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            prebuilts-clang
+
+      - name: Setup Clang Environment
+        run: |
+          CLANG_DIR=$(find prebuilts-clang -maxdepth 1 -type d -name "clang-r*" | sort -V | tail -n1)
+
+          echo "CLANG_DIR=$CLANG_DIR" >> $GITHUB_ENV
+          echo "$PWD/$CLANG_DIR/bin" >> $GITHUB_PATH
+
+      - name: Generate GKI Defconfig
+        run: |
+          make O=out ARCH=arm64 gki_defconfig
+
+      - name: Enable Android Terminal / AVF Support
+        run: |
+          CONFIG_FILE=out/.config
+
+          scripts/config --file $CONFIG_FILE \
+            -e KVM \
+            -e KVM_ARM64 \
+            -e VSOCKETS \
+            -e VIRTIO_VSOCKETS \
+            -e VHOST_VSOCK \
+            -e ANDROID_BINDERFS \
+            -e OVERLAY_FS \
+            -e NAMESPACES \
+            -e USER_NS \
+            -e PID_NS \
+            -e NET_NS \
+            -e IPC_NS \
+            -e UTS_NS \
+            -e CGROUPS \
+            -e MEMCG \
+            -e CGROUP_FREEZER \
+            -e CGROUP_BPF \
+            -e VIRTIO \
+            -e VIRTIO_BLK \
+            -e VIRTIO_NET \
+            -e VIRTIO_CONSOLE
+
+          make O=out olddefconfig
+
+      - name: Build Kernel
+        run: |
+          make -j$(nproc) \
+            O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: |
+            out/arch/arm64/boot/Image*
+            out/.config
+            
