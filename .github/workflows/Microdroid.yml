@@ -1,29 +1,27 @@
-name: Build Kernel Microdroid
+name: TB311FU GKI 6.6.82 Microdroid Build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+
+env:
+  ARCH: arm64
+  SUBARCH: arm64
 
 jobs:
   build:
-    name: Build GKI Kernel
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
-      - name: Checkout Source
-        uses: actions/checkout@v4
-
       - name: Install Dependencies
         run: |
           sudo apt update
+
           sudo apt install -y \
             bc \
             bison \
             build-essential \
-            cpio \
+            ccache \
             curl \
             flex \
             git \
@@ -31,40 +29,54 @@ jobs:
             libelf-dev \
             libssl-dev \
             pahole \
+            python3 \
             rsync \
             unzip \
             wget \
+            xz-utils \
             zip
 
-      - name: Cache Clang
-        uses: actions/cache@v4
-        with:
-          path: prebuilts-clang
-          key: clang-prebuilt-r547379
-
-      - name: Clone Clang Prebuilt
+      - name: Clone Android GKI 6.6 Source
         run: |
-          if [ ! -d prebuilts-clang ]; then
-            git clone --depth=1 \
-              https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
-              prebuilts-clang
-          fi
+          git clone \
+            --depth=1 \
+            --branch android15-6.6 \
+            https://android.googlesource.com/kernel/common \
+            kernel
+
+      - name: Clone Android Clang r547379
+        run: |
+          git clone \
+            --depth=1 \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            clang-prebuilt
 
       - name: Setup Clang
         run: |
-          CLANG_DIR=$(find prebuilts-clang -maxdepth 1 -type d -name "clang-r*" | sort -V | tail -n1)
+          CLANG_DIR=$(find clang-prebuilt \
+          -maxdepth 1 \
+          -type d \
+          -name "clang-r*" | \
+          sort -V | tail -n1)
 
           echo "CLANG_DIR=$PWD/$CLANG_DIR" >> $GITHUB_ENV
           echo "$PWD/$CLANG_DIR/bin" >> $GITHUB_PATH
 
-          clang --version || true
+          clang --version
 
-      - name: Generate Defconfig
+      - name: Generate GKI Defconfig
         run: |
-          make O=out ARCH=arm64 gki_defconfig
+          cd kernel
 
-      - name: Enable Microdroid Features
+          make \
+            O=out \
+            ARCH=arm64 \
+            gki_defconfig
+
+      - name: Enable Android Terminal + Microdroid
         run: |
+          cd kernel
+
           CONFIG=out/.config
 
           scripts/config --file $CONFIG \
@@ -78,46 +90,75 @@ jobs:
             -e VIRTIO_VSOCKETS \
             -e VHOST_VSOCK \
             -e OVERLAY_FS \
+            -e TMPFS \
+            -e TMPFS_POSIX_ACL \
+            -e SECCOMP \
+            -e MEMFD_CREATE \
             -e CGROUPS \
+            -e CGROUP_BPF \
             -e CGROUP_FREEZER \
             -e MEMCG \
-            -e CGROUP_BPF \
             -e NAMESPACES \
             -e USER_NS \
             -e PID_NS \
             -e NET_NS \
             -e IPC_NS \
             -e UTS_NS \
+            -e BPF \
+            -e BPF_SYSCALL \
+            -e BPF_JIT \
+            -e FHANDLE \
+            -e FUTEX \
+            -e FUTEX_PI \
             -e ANDROID_BINDERFS
 
-          make O=out ARCH=arm64 olddefconfig
+          make \
+            O=out \
+            ARCH=arm64 \
+            olddefconfig
 
-      - name: Show Important Configs
+      - name: Verify Microdroid Options
         run: |
-          grep -E "KVM|VSOCK|BINDERFS|OVERLAY_FS" out/.config || true
+          cd kernel
+
+          grep -E \
+          "KVM|VSOCK|VIRTIO|BINDERFS|OVERLAY_FS" \
+          out/.config || true
 
       - name: Build Kernel
         run: |
+          cd kernel
+
+          export PATH="$CLANG_DIR/bin:$PATH"
+
           make -j$(nproc) \
             O=out \
             ARCH=arm64 \
             LLVM=1 \
             LLVM_IAS=1 \
             CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            READELF=llvm-readelf \
             KCFLAGS="-Wno-error"
 
-      - name: Upload Image
-        uses: actions/upload-artifact@v4
-        with:
-          name: Kernel-Image
-          path: |
-            out/arch/arm64/boot/Image*
-            out/.config
+      - name: Collect Artifacts
+        run: |
+          mkdir -p artifacts
 
-      - name: Upload Modules
+          find kernel/out/arch/arm64/boot \
+            -type f \
+            -name "Image*" \
+            -exec cp {} artifacts/ \;
+
+          cp kernel/out/.config artifacts/
+
+      - name: Upload Kernel
         uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: Kernel-Modules
-          path: |
-            out/**/*.ko
+          name: TB311FU-GKI66-Microdroid
+          path: artifacts/*
