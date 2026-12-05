@@ -25,7 +25,9 @@ jobs:
             python3 \
             unzip \
             zip \
-            xz-utils
+            xz-utils \
+            llvm \
+            lld \
 
       - name: Sincronizar manifest Android 15 6.6 LTS
         run: |
